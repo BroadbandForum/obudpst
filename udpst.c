@@ -74,6 +74,8 @@
  * Len Ciavattone          12/12/2025    Add sending rate adj. suppression
  * Len Ciavattone          04/19/2026    Add ECN CE support
  * Len Ciavattone          08/21/2026    Add client interface binding
+ * Len Ciavattone          11/21/2026    Allow legacy sub-interval and
+ *                                       traffic rate in alt. direction
  *
  */
 
@@ -1256,6 +1258,8 @@ int proc_parameters(int argc, char **argv, int fd) {
                                 return ERROR_CONF_GENERIC;
                         }
                         value = atoi(optarg);
+                        if (value >= 1 && value <= 10)
+                                value *= MSECINSEC; // Allow legacy value in seconds (1-10)
                         if ((var = param_error(value, MIN_SUBINT_PERIOD, MAX_SUBINT_PERIOD)) > 0) {
                                 var = write(fd, scratch, var);
                                 return ERROR_CONF_GENERIC;
@@ -1380,6 +1384,11 @@ int proc_parameters(int argc, char **argv, int fd) {
                                 lbuf++;
                                 conf.intfBind = TRUE; // Bind to the specified interface
                         }
+                        j = strlen(lbuf) - 1;
+                        if (j >= 0 && lbuf[j] == ',') {
+                                lbuf[j]           = '\0';
+                                conf.intfShAltDir = TRUE; // Show traffic rate in alternate direction
+                        }
                         strncpy(conf.intfName, lbuf, IFNAMSIZ + 1);
                         conf.intfName[IFNAMSIZ] = '\0';
                         break;
@@ -1436,61 +1445,61 @@ int proc_parameters(int argc, char **argv, int fd) {
                                       "Specify '-u' or '-d' to test as a client (server parameter(s) required), else\n"
                                       "run as a server and await client test requests (server parameter optional).\n\n"
                                       "Options:\n"
-                                      "(c)    -u|-d        Test %s OR %s as client\n"
-                                      "       -4           Use only IPv4 address family (AF_INET)\n"
-                                      "       -6           Use only IPv6 address family (AF_INET6)\n"
-                                      "(c)    -C cnt[-max] Multi-connection count [Default %d per server]\n"
-                                      "(s)    -x           Execute server as background (daemon) process\n"
-                                      "(s)    -1           Server exits after one test execution\n"
-                                      "(e)    -e           Disable suppression of socket (send/receive) errors\n",
+                                      "(c)    -u|-d          Test %s OR %s as client\n"
+                                      "       -4             Use only IPv4 address family (AF_INET)\n"
+                                      "       -6             Use only IPv6 address family (AF_INET6)\n"
+                                      "(c)    -C cnt[-max]   Multi-connection count [Default %d per server]\n"
+                                      "(s)    -x             Execute server as background (daemon) process\n"
+                                      "(s)    -1             Server exits after one test execution\n"
+                                      "(e)    -e             Disable suppression of socket (send/receive) errors\n",
                                       SOFTWARE_TITLE, argv[0], USTEST_TEXT, DSTEST_TEXT, DEF_MC_COUNT);
                         var = write(fd, scratch, var);
                         var = sprintf(scratch,
-                                      "       -v           Enable verbose output messaging\n"
-                                      "       -s           Summary/Max output only (no sub-interval output)\n"
-                                      "       -f format    JSON output (json, jsonb [brief], jsonf [formatted])\n"
-                                      "(j)    -j           Disable jumbo datagram sizes above 1 Gbps\n"
-                                      "       -T           Use datagram sizes for traditional (1500 byte) MTU\n"
-                                      "       -D           Enable debug output messaging (requires '-v')\n"
-                                      "(m)    -X           Randomize datagram payload (else zeroes)\n"
-                                      "       -S           Show server sending rate table and exit\n"
-                                      "(o)    -O [+]file   Output (export) file of received load metadata\n"
-                                      "       -B mbps      Max bandwidth required by client OR available to server\n"
-                                      "       -r           Display loss ratio instead of delivered percentage\n"
-                                      "(c,b)  -i [-]count  Display bimodal maxima (specify initial sub-intervals)\n"
-                                      "(c)    -o           Use One-Way Delay instead of RTT for delay variation\n"
-                                      "(m,v)  -m value     Packet marking octet (DSCP+ECN) [Default %d]\n",
+                                      "       -v             Enable verbose output messaging\n"
+                                      "       -s             Summary/Max output only (no sub-interval output)\n"
+                                      "       -f format      JSON output (json, jsonb [brief], jsonf [formatted])\n"
+                                      "(j)    -j             Disable jumbo datagram sizes above 1 Gbps\n"
+                                      "       -T             Use datagram sizes for traditional (1500 byte) MTU\n"
+                                      "       -D             Enable debug output messaging (requires '-v')\n"
+                                      "(m)    -X             Randomize datagram payload (else zeroes)\n"
+                                      "       -S             Show server sending rate table and exit\n"
+                                      "(o)    -O [+]file     Output (export) file of received load metadata\n"
+                                      "       -B mbps        Max bandwidth required by client OR available to server\n"
+                                      "       -r             Display loss ratio instead of delivered percentage\n"
+                                      "(c,b)  -i [-]count    Display bimodal maxima (specify initial sub-intervals)\n"
+                                      "(c)    -o             Use One-Way Delay instead of RTT for delay variation\n"
+                                      "(m,v)  -m value       Packet marking octet (DSCP+ECN) [Default %d]\n",
                                       DEF_DSCPECN_BYTE);
                         var = write(fd, scratch, var);
                         var = sprintf(scratch,
-                                      "(c)    -R           Include Out-of-Order/Duplicate datagrams\n"
-                                      "       -a key       Authentication key (%d characters max)\n"
-                                      "(c)    -y keyid     Key ID used with authentication key [Default %d]\n"
-                                      "       -K file      Key file containing authentication keys\n"
-                                      "(s)    -G file      Periodic server performance statistics (JSON)\n"
-                                      "       -n           No adjustment to sequence numbers from backpressure\n"
-                                      "(m,i)  -I [%c]index  Index of sending rate (see '-S') [Default %c0 = <Auto>]\n"
-                                      "(m)    -t time      Test interval time in seconds [Default %d, Max %d]\n"
-                                      "(c)    -P period    Sub-interval period in ms [Default %d]\n"
-                                      "       -p port      Default port number used for control [Default %d]\n"
-                                      "(c)    -A algo      Rate adjustment algorithm (%s - %s) [Default %s]\n"
-                                      "       -b buffer    Socket buffer request size (SO_SNDBUF/SO_RCVBUF)\n",
+                                      "(c)    -R             Include Out-of-Order/Duplicate datagrams\n"
+                                      "       -a key         Authentication key (%d characters max)\n"
+                                      "(c)    -y keyid       Key ID used with authentication key [Default %d]\n"
+                                      "       -K file        Key file containing authentication keys\n"
+                                      "(s)    -G file        Periodic server performance statistics (JSON)\n"
+                                      "       -n             No adjustment to sequence numbers from backpressure\n"
+                                      "(m,i)  -I [%c]index    Index of sending rate (see '-S') [Default %c0 = <Auto>]\n"
+                                      "(m)    -t time        Test interval time in seconds [Default %d, Max %d]\n"
+                                      "(c)    -P period      Sub-interval period in ms [Default %d]\n"
+                                      "       -p port        Default port number used for control [Default %d]\n"
+                                      "(c)    -A algo        Rate adjustment algorithm (%s - %s) [Default %s]\n"
+                                      "       -b buffer      Socket buffer request size (SO_SNDBUF/SO_RCVBUF)\n",
                                       AUTH_KEY_SIZE, DEF_KEY_ID, SRIDX_ISSTART_PREFIX, SRIDX_ISSTART_PREFIX, DEF_TESTINT_TIME,
                                       MAX_TESTINT_TIME, DEF_SUBINT_PERIOD, DEF_CONTROL_PORT, rateAdjAlgo[CHTA_RA_ALGO_MIN],
                                       rateAdjAlgo[CHTA_RA_ALGO_MAX], rateAdjAlgo[DEF_RA_ALGO]);
                         var = write(fd, scratch, var);
                         var = sprintf(scratch,
-                                      "(c)    -L delvar    Low delay variation threshold in ms [Default %d]\n"
-                                      "(c)    -U delvar    Upper delay variation threshold in ms [Default %d]\n"
-                                      "(c)    -F interval  Status feedback/trial interval in ms [Default %d]\n"
-                                      "(c)    -c thresh    Congestion slow adjustment threshold [Default %d]\n"
-                                      "(c)    -h delta     High-speed (row adjustment) delta [Default %d]\n"
-                                      "(c)    -q seqerr    Sequence error threshold [Default %d]\n"
-                                      "(c,E)  -E [+]intf   Show local interface traffic rate (ex. eth0)\n"
-                                      "(c)    -M           Use local interface rate to determine maximum\n"
-                                      "(s)    -l logfile   Log file name when executing as daemon\n"
-                                      "(s)    -k logsize   Log file maximum size in KBytes [Default %d]\n"
-                                      "(c,z)  -Z thresh    ECN CE threshold (%d - %d) [(threshold-1)/%d]\n\n"
+                                      "(c)    -L delvar      Low delay variation threshold in ms [Default %d]\n"
+                                      "(c)    -U delvar      Upper delay variation threshold in ms [Default %d]\n"
+                                      "(c)    -F interval    Status feedback/trial interval in ms [Default %d]\n"
+                                      "(c)    -c thresh      Congestion slow adjustment threshold [Default %d]\n"
+                                      "(c)    -h delta       High-speed (row adjustment) delta [Default %d]\n"
+                                      "(c)    -q seqerr      Sequence error threshold [Default %d]\n"
+                                      "(c,E)  -E [+]intf[,]  Show local interface traffic rate (ex. eth0)\n"
+                                      "(c)    -M             Use local interface rate to determine maximum\n"
+                                      "(s)    -l logfile     Log file name when executing as daemon\n"
+                                      "(s)    -k logsize     Log file maximum size in KBytes [Default %d]\n"
+                                      "(c,z)  -Z thresh      ECN CE threshold (%d - %d) [(threshold-1)/%d]\n\n"
                                       "Parameters:\n"
                                       "   server[:<port>]  Hostname/IP of server OR local interface IP if server\n"
                                       "                    - Optional port number overrides configured control port\n"
@@ -1514,7 +1523,8 @@ int proc_parameters(int argc, char **argv, int fd) {
                                       "(o) = Prefix '+' exports all metadata (not just RTT entries).\n"
                                       "(b) = Prefix '-' suppresses rate adjustments during initial mode.\n"
                                       "(z) = CE thresholds trigger at >0%%, >%0.1f%%, >%0.1f%%,... >%0.1f%%.\n"
-                                      "(E) = Prefix '+' also binds socket to specified interface.\n",
+                                      "(E) = Prefix '+' also binds socket to specified interface.\n"
+                                      "      Suffix ',' also shows traffic rate in alternate direction.\n",
                                       SRIDX_ISSTART_PREFIX, dvar, dvar * 2.0, dvar * (double) (MAX_ECN_CE_TH - 1));
                         var = write(fd, scratch, var);
                         return ERROR_CONF_GENERIC;

@@ -77,6 +77,8 @@
  * Len Ciavattone          07/25/2026    Add Load PDU Receive Coalescing
  * Len Ciavattone          08/21/2026    Add client interface binding
  * Len Ciavattone          09/08/2026    Sanity check values from server
+ * Len Ciavattone          11/24/2026    Fix Jiras OBUDPST-63,64,65 and tighten
+ *                                       up auth. failure processing
  *
  */
 
@@ -435,7 +437,7 @@ int service_setupreq(int connindex) {
         //
         errmsg = 0;
         pver   = (int) ntohs(cHdrSR->protocolVer);
-        if (cHdrSR->authMode == AUTHMODE_1 && (*conf.authKey != '\0' || conf.keyFile != NULL)) {
+        if (cHdrSR->authMode >= AUTHMODE_1 && (*conf.authKey != '\0' || conf.keyFile != NULL)) {
                 i = validate_auth(pver, ckey, skey, (unsigned char *) &cHdrSR->authMode, (unsigned char *) cHdrSR,
                                   (size_t) repo.rcvDataSize);
                 if (i > 0) {
@@ -537,6 +539,13 @@ int service_setupreq(int connindex) {
                         send_proc(errConn, scratch, errmsg);
                 }
                 if (pver >= AUTH_ECN_PVER) {
+                        //
+                        // For specific authentication failures set authentication mode to none (which clears the digest)
+                        // Jira: OBUDPST-64
+                        //
+                        if (cHdrSR->cmdResponse == CHSR_CRSP_AUTHNC || cHdrSR->cmdResponse == CHSR_CRSP_AUTHFAIL)
+                                cHdrSR->authMode = AUTHMODE_0;
+
                         insert_auth((int) cHdrSR->keyId, skey, (unsigned char *) &cHdrSR->authMode, (unsigned char *) cHdrSR,
                                     (size_t) repo.rcvDataSize);
                 }
@@ -658,9 +667,9 @@ int service_setupresp(int connindex) {
         }
 
         //
-        // Validate authentication if configured
+        // If response indicates no error(s), validate authentication if configured
         //
-        if (*conf.authKey != '\0' || conf.keyFile != NULL) {
+        if (cHdrSR->cmdResponse == CHSR_CRSP_ACKOK && (*conf.authKey != '\0' || conf.keyFile != NULL)) {
                 var = 0;
                 i   = validate_auth(c->protocolVer, c->clientKey, c->serverKey, (unsigned char *) &cHdrSR->authMode,
                                     (unsigned char *) cHdrSR, CHSR_SIZE_CVER);
@@ -878,19 +887,39 @@ int service_actreq(int connindex) {
         //
         // Validate authentication based on mode of original setup request
         //
-        if (c->authMode == AUTHMODE_1 && c->protocolVer >= AUTH_ECN_PVER) {
+        if (c->authMode >= AUTHMODE_1 && c->protocolVer >= AUTH_ECN_PVER) {
                 var = 0;
-                i   = validate_auth(c->protocolVer, c->clientKey, c->serverKey, (unsigned char *) &cHdrTA->authMode,
-                                    (unsigned char *) cHdrTA, (size_t) repo.rcvDataSize);
-                if (i > 0) {
-                        var = sprintf(scratch, "ERROR: Authentication failure of test activation request from");
+                if (c->authMode != (int) cHdrTA->authMode) {
+                        var = sprintf(scratch, "ERROR: Test activation authentication mode does not match setup request from");
                         psC->ctrlAuthFailure++;
-                } else if (i < 0) {
-                        var = sprintf(scratch, "ERROR: Authentication time invalid in test activation request from");
-                        psC->ctrlBadAuthTime++;
+                } else {
+                        i = validate_auth(c->protocolVer, c->clientKey, c->serverKey, (unsigned char *) &cHdrTA->authMode,
+                                          (unsigned char *) cHdrTA, (size_t) repo.rcvDataSize);
+                        if (i > 0) {
+                                var = sprintf(scratch, "ERROR: Authentication failure of test activation request from");
+                                psC->ctrlAuthFailure++;
+                        } else if (i < 0) {
+                                var = sprintf(scratch, "ERROR: Authentication time invalid in test activation request from");
+                                psC->ctrlBadAuthTime++;
+                        }
                 }
                 if (var > 0) {
                         var += sprintf(&scratch[var], " %s:%s\n", addrstr, portstr);
+                        send_proc(errConn, scratch, var);
+                        return 0;
+                }
+        }
+
+        //
+        // If direction was already set via bandwidth option, confirm that test activation direction matches
+        // Jira: OBUDPST-65
+        //
+        if (c->testType != TEST_TYPE_UNK) {
+                if ((cHdrTA->cmdRequest == CHTA_CREQ_TESTACTUS && c->testType != TEST_TYPE_US) ||
+                    (cHdrTA->cmdRequest == CHTA_CREQ_TESTACTDS && c->testType != TEST_TYPE_DS)) {
+                        var = sprintf(scratch, "ERROR: Test activation direction does not match setup request from %s:%s\n",
+                                      addrstr, portstr);
+                        psC->actRejectCnt++;
                         send_proc(errConn, scratch, var);
                         return 0;
                 }
@@ -1013,6 +1042,8 @@ int service_actreq(int connindex) {
                 if (c->srIndexConf < MIN_SRINDEX_CONF || c->srIndexConf > MAX_SRINDEX_CONF) {
                         c->srIndexConf      = CHTA_SRIDX_DEF;
                         cHdrTA->srIndexConf = htons((uint16_t) c->srIndexConf);
+                        cHdrTA->modifierBitmap &= ~CHTA_SRIDX_ISSTART; // Reset starting point bit, Jira: OBUDPST-63
+
                 } else if (c->srIndexConf > conf.srIndexConf) { // Enforce server maximum
                         c->srIndexConf      = conf.srIndexConf;
                         cHdrTA->srIndexConf = htons((uint16_t) c->srIndexConf);
@@ -1295,9 +1326,9 @@ int service_actresp(int connindex) {
         }
 
         //
-        // Validate authentication if configured
+        // If response indicates no error(s), validate authentication if configured
         //
-        if (*conf.authKey != '\0' || conf.keyFile != NULL) {
+        if (cHdrTA->cmdResponse == CHTA_CRSP_ACKOK && (*conf.authKey != '\0' || conf.keyFile != NULL)) {
                 var = 0;
                 i   = validate_auth(c->protocolVer, c->clientKey, c->serverKey, (unsigned char *) &cHdrTA->authMode,
                                     (unsigned char *) cHdrTA, CHTA_SIZE_CVER);
@@ -2166,7 +2197,7 @@ void insert_auth(int keyid, unsigned char *key, unsigned char *modeptr, unsigned
         ao->keyId         = 0;
         ao->reservedAuth1 = 0;
 #ifdef AUTH_KEY_ENABLE
-        if (ao->authMode == AUTHMODE_1) {
+        if (ao->authMode >= AUTHMODE_1) {
                 ao->authUnixTime = htonl((uint32_t) repo.systemClock.tv_sec);
                 ao->keyId        = (uint8_t) keyid;
                 ao->checkSum     = 0; // Must be cleared before HMAC calculation
@@ -2198,7 +2229,7 @@ int validate_auth(int pver, unsigned char *ckey, unsigned char *skey, unsigned c
         //
         // Check authentication mode
         //
-        if (ao->authMode != AUTHMODE_1)
+        if (ao->authMode < AUTHMODE_1)
                 return authfail;
 
         //

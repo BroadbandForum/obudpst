@@ -85,6 +85,8 @@
  * Len Ciavattone          04/19/2026    Add ECN CE support
  * Len Ciavattone          07/25/2026    Add Load PDU Receive Coalescing
  * Len Ciavattone          09/08/2026    Sanity check values from server
+ * Len Ciavattone          11/21/2026    Show traffic rate for alt. direction
+ *                                       (OBUDPST-66)
  *
  */
 
@@ -1359,13 +1361,13 @@ int service_statuspdu(int connindex) {
         }
 
         //
-        //
         // Realign legacy status message into current format
         //
         if (c->protocolVer < AUTH_ECN_PVER) {
                 sHdr = (struct statusHdr *) align_statuspdu((unsigned char *) sHdr, TRUE);
         }
 
+        //
         // Handle test stop in progress, else extend test (reset watchdog)
         //
         if (c->testAction != TEST_ACT_TEST || sHdr->testAction != TEST_ACT_TEST) {
@@ -1886,8 +1888,8 @@ int output_currate(int connindex) {
         register struct connection *c = &conn[connindex], *a;
         int i, var;
         unsigned int dvmin, dvavg, rttmin, rttavg;
-        double dvar, mbps, sent, delivered = 0.0, intfmbps = 0.0;
-        char connid[8], intfrate[16], celabel[8], cedata[16];
+        double dvar, mbps, sent, delivered = 0.0, intfmbps = 0.0, intfmbpsalt = 0.0;
+        char connid[8], intfrate[32], celabel[8], cedata[16];
         struct testSummary *ts;
 
         //
@@ -1923,6 +1925,7 @@ int output_currate(int connindex) {
         } else {
                 mbps              = repo.siAggRateL3; // Previously accumulated aggregate
                 intfmbps          = repo.intfMbps;    // Previously obtained interface rate
+                intfmbpsalt       = repo.intfMbpsAlt; // Previously obtained interface rate (alt. dir.)
                 repo.sisConnCount = 0;                // Reset counter for next sub-interval
         }
 
@@ -1955,6 +1958,7 @@ int output_currate(int connindex) {
                         repo.rateMaxL1[i]     = repo.siAggRateL1;
                         repo.rateMaxL0[i]     = repo.siAggRateL0;
                         repo.intfMax[i]       = intfmbps;
+                        repo.intfMaxAlt[i]    = intfmbpsalt;
                         //
                         repo.rttAverage[i] = 0; // Local RTT variation average
                         if (c->rttVarCnt > 0) {
@@ -2047,7 +2051,11 @@ int output_currate(int connindex) {
                         }
                         *intfrate = '\0';
                         if (repo.intfFD >= 0 && connindex == aggConn) { // Append interface rate to L3/IP rate
-                                snprintf(intfrate, sizeof(intfrate), " [%.2f]", intfmbps);
+                                if (conf.intfShAltDir) {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f,%.2f]", intfmbps, intfmbpsalt);
+                                } else {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f]", intfmbps);
+                                }
                         }
                         dvar     = (double) c->sisSav.accumTime / MSECINSEC;
                         *celabel = *cedata = '\0';
@@ -2123,6 +2131,7 @@ int output_currate(int connindex) {
                         //
                         cJSON_AddNumberPToObject(json_subint, "IPLayerCapacity", mbps, 2);
                         cJSON_AddNumberPToObject(json_subint, "InterfaceEthMbps", intfmbps, 2);
+                        cJSON_AddNumberPToObject(json_subint, "InterfaceEthMbpsAltDir", intfmbpsalt, 2);
                         //
                         dvar = ((double) c->clockDeltaMin + (double) dvmin) / 1000.0;
                         cJSON_AddNumberPToObject(json_subint, "MinOnewayDelay", dvar, -9);
@@ -2173,6 +2182,7 @@ int output_currate(int connindex) {
                 ts->rxCECount += c->sisSavCECount; // Total CE count
                 ts->rateSumL3 += (double) mbps;
                 ts->rateSumIntf += (double) intfmbps;
+                ts->rateSumIntfAlt += (double) intfmbpsalt;
                 ts->sampleCount++;
 
                 //
@@ -2201,7 +2211,7 @@ int output_currate(int connindex) {
 //
 int output_maxrate(int connindex) {
         register struct connection *c = &conn[connindex];
-        char *testtype, connid[8], labeltext[32], intfrate[16], celabel[8], cedata[16];
+        char *testtype, connid[8], labeltext[32], intfrate[32], celabel[8], cedata[16];
         int i, sibegin, siend, var;
         unsigned int dvmin, dvavg, rttmin;
         double dvar, sent, delivered = 0.0;
@@ -2249,6 +2259,7 @@ int output_maxrate(int connindex) {
                         ts->delayVarSum = (((ts->delayVarSum * 10) / ts->sampleCount) + 5) / 10; // Convert sum to average
                         ts->rateSumL3 /= (double) ts->sampleCount;
                         ts->rateSumIntf /= (double) ts->sampleCount;
+                        ts->rateSumIntfAlt /= (double) ts->sampleCount;
                 }
                 if (ts->rttVarCnt > 0) {
                         ts->rttVarSum = (((ts->rttVarSum * 10) / ts->rttVarCnt) + 5) / 10; // Convert sum to average
@@ -2267,7 +2278,11 @@ int output_maxrate(int connindex) {
                         }
                         *intfrate = '\0';
                         if (repo.intfFD >= 0) { // Append interface rate to L3/IP rate
-                                snprintf(intfrate, sizeof(intfrate), " [%.2f]", ts->rateSumIntf);
+                                if (conf.intfShAltDir) {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f,%.2f]", ts->rateSumIntf, ts->rateSumIntfAlt);
+                                } else {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f]", ts->rateSumIntf);
+                                }
                         }
                         *celabel = *cedata = '\0';
                         if (c->ecnCEThresh > 0) {
@@ -2338,6 +2353,7 @@ int output_maxrate(int connindex) {
                         //
                         cJSON_AddNumberPToObject(json_summary, "IPLayerCapacitySummary", ts->rateSumL3, 2);
                         cJSON_AddNumberPToObject(json_summary, "InterfaceEthMbps", ts->rateSumIntf, 2);
+                        cJSON_AddNumberPToObject(json_summary, "InterfaceEthMbpsAltDir", ts->rateSumIntfAlt, 2);
                         //
                         dvar = (double) c->clockDeltaMin / 1000.0;
                         cJSON_AddNumberPToObject(json_summary, "MinOnewayDelaySummary", dvar, -9); // Global value for all modes
@@ -2401,7 +2417,11 @@ int output_maxrate(int connindex) {
                         }
                         *intfrate = '\0';
                         if (repo.intfFD >= 0) { // Append interface rate to L3/IP rate
-                                snprintf(intfrate, sizeof(intfrate), " [%.2f]", repo.intfMax[i]);
+                                if (conf.intfShAltDir) {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f,%.2f]", repo.intfMax[i], repo.intfMaxAlt[i]);
+                                } else {
+                                        snprintf(intfrate, sizeof(intfrate), " [%.2f]", repo.intfMax[i]);
+                                }
                         }
                         strcpy(scratch2,
                                "%s%s %s Mbps(L3/IP): %.2f%s, Mbps(L2/Eth): %.2f, Mbps(L1/Eth): %.2f, Mbps(L1/Eth+VLAN): %.2f\n");
@@ -2482,6 +2502,7 @@ int output_maxrate(int connindex) {
                         //
                         cJSON_AddNumberPToObject(json_atmax, "MaxIPLayerCapacity", repo.rateMaxL3[i], 2);
                         cJSON_AddNumberPToObject(json_atmax, "InterfaceEthMbps", repo.intfMax[i], 2);
+                        cJSON_AddNumberPToObject(json_atmax, "InterfaceEthMbpsAltDir", repo.intfMaxAlt[i], 2);
                         cJSON_AddNumberPToObject(json_atmax, "MaxETHCapacityNoFCS", repo.rateMaxL2[i], 2);
                         cJSON_AddNumberPToObject(json_atmax, "MaxETHCapacityWithFCS", repo.rateMaxL1[i], 2);
                         cJSON_AddNumberPToObject(json_atmax, "MaxETHCapacityWithFCSVLAN", repo.rateMaxL0[i], 2);
