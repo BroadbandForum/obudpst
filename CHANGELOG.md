@@ -3,6 +3,23 @@
 *The udpst utility conforms to TR-471 (Issue 4). The latest TR-471 specification
 can be found at https://www.broadband-forum.org/technical/download/TR-471.pdf*
 
+## 2026-12-05: [UDPST 9.1.1](https://github.com/BroadbandForum/OBUDPST/releases/tag/v9.1.1)
+
+This point release primarily includes a few minor security fixes identified
+within the previous version (see OBUDPST-63, 64, 65). As part of these changes,
+test setup failure processing was cleaned up so that (when authentication is in
+use) the root cause of a setup failure is better communicated to the user. This
+is in contrast to the user simply seeing a "Authentication failure..." message.
+
+Also, the `-E [+]intf[,]` option was extended to include an optional ',' suffix
+character (see OBUDPST-66). The new suffix character indicates that the
+interface traffic rate for the alternate direction (opposite to the test
+traffic) should also be shown. In the JSON output it will be included as
+"InterfaceEthMbpsAltDir".
+
+Lastly, the `-P period` option was tweaked so that it also allows legacy
+sub-interval values specified in seconds (1-10).
+
 ## 2026-09-18: [UDPST 9.1.0](https://github.com/BroadbandForum/OBUDPST/releases/tag/v9.1.0)
 
 This release includes a new, completely optional receive optimization: Load PDU

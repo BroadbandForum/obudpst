@@ -48,7 +48,7 @@
 //
 // General
 //
-#define SOFTWARE_VER       "9.1.0"
+#define SOFTWARE_VER       "9.1.1"
 #define SOFTWARE_TITLE     "UDP Speed Test"
 #define USTEST_TEXT        "Upstream"
 #define DSTEST_TEXT        "Downstream"
@@ -305,6 +305,7 @@ struct configuration {
         BOOL intfForMax;                 // Local interface used for maximum
         char intfName[IFNAMSIZ + 4];     // Local interface for supplemental data
         BOOL intfBind;                   // Local interface bind required
+        BOOL intfShAltDir;               // Local interface show alt. direction
         int logFileMax;                  // Maximum log file size
         char *logFile;                   // Name of log file
         char *outputFile;                // Name of output (export) file
@@ -341,6 +342,7 @@ struct testSummary {
         unsigned int rxCECount;     // Receive CE count total
         double rateSumL3;           // Rate sum at L3
         double rateSumIntf;         // Rate sum of local interface
+        double rateSumIntfAlt;      // Rate sum of local interface (alt. dir.)
         unsigned int sampleCount;   // Sample count
 };
 struct perfStatsMaximums {
@@ -465,6 +467,7 @@ struct repository {
         double rateMaxL1[2];                  // L1 rate maximums (bimodal)
         double rateMaxL0[2];                  // L1+VLAN rate maximums (bimodal)
         double intfMax[2];                    // Interface maximums (bimodal)
+        double intfMaxAlt[2];                 // Interface maximums (bimodal, alt. dir.)
         unsigned int rttAverage[2];           // RTT variation average (bimodal)
         double intfMbps;                      // Last interface rate obtained
         double intfMbpsAlt;                   // Last interface rate (alternate direction)
